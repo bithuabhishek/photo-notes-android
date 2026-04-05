@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- app/src/main/res/xml/file_paths.xml -->
+<!--
+    FileProvider needs to know which directories it is allowed to share.
+    external-cache-path: we store temp camera images in externalCacheDir
+    so the camera app (a separate process) can write to it.
+-->
+<paths>
+    <external-cache-path
+        name="camera_photos"
+        path="." />
+</paths>

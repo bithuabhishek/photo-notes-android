@@ -1,0 +1,12 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(for f:*)",
+      "Bash(do)",
+      "Bash(echo \"=== $f ===\")",
+      "Read(//c/Users/asus/AndroidStudioProjects/PhotoNotes/**)",
+      "Bash(done)",
+      "Bash(xargs grep:*)"
+    ]
+  }
+}
