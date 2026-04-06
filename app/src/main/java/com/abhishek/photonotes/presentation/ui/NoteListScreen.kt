@@ -17,8 +17,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SortByAlpha
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -40,6 +41,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
@@ -47,7 +50,9 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -58,6 +63,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.paging.LoadState
+import androidx.paging.compose.LazyPagingItems
+import androidx.paging.compose.collectAsLazyPagingItems
+import androidx.paging.compose.itemKey
 import coil.compose.AsyncImage
 import com.abhishek.photonotes.domain.model.PhotoNote
 import com.abhishek.photonotes.domain.model.SortOrder
@@ -76,6 +85,15 @@ fun NoteListScreen(
 ) {
     val uiState     by viewModel.uiState.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
+    val pagedNotes  = viewModel.pagedNotes.collectAsLazyPagingItems()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(uiState.error) {
+        uiState.error?.let {
+            snackbarHostState.showSnackbar(it)
+            viewModel.clearError()
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -90,15 +108,14 @@ fun NoteListScreen(
             FloatingActionButton(onClick = onAddNote) {
                 Icon(Icons.Default.Add, contentDescription = "Add Note")
             }
-        }
+        },
+        snackbarHost = { SnackbarHost(snackbarHostState) }
     ) { padding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
         ) {
-
-            // ── Search Bar ──────────────────────────────────────────────────
             OutlinedTextField(
                 value         = searchQuery,
                 onValueChange = viewModel::onSearchQueryChange,
@@ -110,7 +127,7 @@ fun NoteListScreen(
                 trailingIcon  = {
                     AnimatedVisibility(visible = searchQuery.isNotEmpty()) {
                         IconButton(onClick = { viewModel.onSearchQueryChange("") }) {
-                            Icon(Icons.Default.Close, contentDescription = "Clear search")
+                            Icon(Icons.Default.Close, contentDescription = "Clear")
                         }
                     }
                 },
@@ -118,61 +135,88 @@ fun NoteListScreen(
                 shape      = RoundedCornerShape(12.dp)
             )
 
-            // ── Sort Chips ───────────────────────────────────────────────────
             SortChipsRow(
                 currentSort    = uiState.sortOrder,
                 onSortSelected = viewModel::onSortOrderChange
             )
 
-            // ── Grid / Empty State ───────────────────────────────────────────
-            if (uiState.notes.isEmpty() && !uiState.isLoading) {
-                Box(
-                    modifier         = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text  = if (searchQuery.isBlank()) "No notes yet.\nTap + to add one!"
-                                else "No results for \"$searchQuery\"",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+            when {
+                pagedNotes.loadState.refresh is LoadState.Loading -> {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
+                    }
                 }
-            } else {
-                LazyVerticalGrid(
-                    columns             = GridCells.Fixed(2),          // 2 columns
-                    modifier            = Modifier.fillMaxSize(),
-                    contentPadding      = PaddingValues(12.dp),
-                    verticalArrangement   = Arrangement.spacedBy(12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    items(
-                        items = uiState.notes,
-                        key   = { it.id }
-                    ) { note ->
-                        SwipeableNoteGridItem(
-                            note     = note,
-                            onClick  = { onNoteClick(note.id) },
-                            onDelete = { viewModel.deleteNote(note) }
+                pagedNotes.itemCount == 0 &&
+                pagedNotes.loadState.refresh is LoadState.NotLoading -> {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(
+                            text  = if (searchQuery.isBlank()) "No notes yet.\nTap + to add one!"
+                                    else "No results for \"$searchQuery\"",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                }
+                else -> {
+                    NotesPagingGrid(
+                        pagedNotes = pagedNotes,
+                        onNoteClick = onNoteClick,
+                        onDelete = viewModel::deleteNote
+                    )
                 }
             }
         }
     }
 }
 
-// ── Sort Chips Row ───────────────────────────────────────────────────────────
+@Composable
+private fun NotesPagingGrid(
+    pagedNotes: LazyPagingItems<PhotoNote>,
+    onNoteClick: (Long) -> Unit,
+    onDelete: (PhotoNote) -> Unit
+) {
+    LazyVerticalGrid(
+        columns               = GridCells.Fixed(2),
+        modifier              = Modifier.fillMaxSize(),
+        contentPadding        = PaddingValues(12.dp),
+        verticalArrangement   = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        items(
+            count = pagedNotes.itemCount,
+            key   = pagedNotes.itemKey { it.id }
+        ) { index ->
+            val note = pagedNotes[index]
+            if (note != null) {
+                SwipeableNoteGridItem(
+                    note     = note,
+                    onClick  = { onNoteClick(note.id) },
+                    onDelete = { onDelete(note) }
+                )
+            }
+        }
+
+        if (pagedNotes.loadState.append is LoadState.Loading) {
+            item(span = { GridItemSpan(2) }) {
+                Box(
+                    modifier         = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(28.dp))
+                }
+            }
+        }
+    }
+}
 
 @Composable
 private fun SortChipsRow(
     currentSort: SortOrder,
     onSortSelected: (SortOrder) -> Unit
 ) {
-    data class ChipConfig(
-        val order: SortOrder,
-        val label: String,
-        val icon: ImageVector
-    )
+    data class ChipConfig(val order: SortOrder, val label: String, val icon: ImageVector)
 
     val chips = listOf(
         ChipConfig(SortOrder.DATE_DESC, "Newest", Icons.Default.ArrowDownward),
@@ -195,24 +239,16 @@ private fun SortChipsRow(
             color    = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(end = 4.dp)
         )
-
         chips.forEach { chip ->
             val selected = currentSort == chip.order
             FilterChip(
-                selected = selected,
-                onClick  = { onSortSelected(chip.order) },
-                label    = {
-                    Text(
-                        text       = chip.label,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
-                    )
+                selected    = selected,
+                onClick     = { onSortSelected(chip.order) },
+                label       = {
+                    Text(chip.label, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
                 },
                 leadingIcon = {
-                    Icon(
-                        imageVector        = chip.icon,
-                        contentDescription = null,
-                        modifier           = Modifier.size(FilterChipDefaults.IconSize)
-                    )
+                    Icon(chip.icon, contentDescription = null, modifier = Modifier.size(FilterChipDefaults.IconSize))
                 },
                 colors = FilterChipDefaults.filterChipColors(
                     selectedContainerColor   = MaterialTheme.colorScheme.primaryContainer,
@@ -224,8 +260,6 @@ private fun SortChipsRow(
     }
 }
 
-// ── Swipeable Grid Item (swipe left → delete) ────────────────────────────────
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SwipeableNoteGridItem(
@@ -235,28 +269,24 @@ private fun SwipeableNoteGridItem(
 ) {
     val dismissState = rememberSwipeToDismissBoxState(
         confirmValueChange = { value ->
-            if (value == SwipeToDismissBoxValue.EndToStart) {
-                onDelete(); true
-            } else false
+            if (value == SwipeToDismissBoxValue.EndToStart) { onDelete(); true } else false
         }
     )
-
     SwipeToDismissBox(
         state             = dismissState,
         backgroundContent = {
-            // Red delete background revealed on swipe
             Box(
-                modifier = Modifier
+                modifier         = Modifier
                     .fillMaxSize()
                     .clip(RoundedCornerShape(16.dp))
                     .background(MaterialTheme.colorScheme.errorContainer),
                 contentAlignment = Alignment.CenterEnd
             ) {
                 Icon(
-                    imageVector        = Icons.Default.Delete,
+                    Icons.Default.Delete,
                     contentDescription = "Delete",
-                    tint               = MaterialTheme.colorScheme.onErrorContainer,
-                    modifier           = Modifier.padding(end = 16.dp)
+                    tint     = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.padding(end = 16.dp)
                 )
             }
         },
@@ -266,47 +296,28 @@ private fun SwipeableNoteGridItem(
     }
 }
 
-// ── Grid Note Card ───────────────────────────────────────────────────────────
-
 @Composable
-private fun NoteGridItem(
-    note: PhotoNote,
-    onClick: () -> Unit
-) {
+private fun NoteGridItem(note: PhotoNote, onClick: () -> Unit) {
     Card(
-        modifier  = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick),
+        modifier  = Modifier.fillMaxWidth().clickable(onClick = onClick),
         shape     = RoundedCornerShape(16.dp),
         elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
     ) {
         Column {
-
-            // ── Image (square crop, fills full card width) ──
             AsyncImage(
                 model              = File(note.imagePath),
                 contentDescription = "Note image",
                 modifier           = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(1f)               // perfect square
-                    .clip(
-                        RoundedCornerShape(
-                            topStart     = 16.dp,
-                            topEnd       = 16.dp,
-                            bottomStart  = 0.dp,
-                            bottomEnd    = 0.dp
-                        )
-                    ),
-                contentScale = ContentScale.Crop   // fills the box, no letterboxing
+                    .aspectRatio(1f)
+                    .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 0.dp, bottomEnd = 0.dp)),
+                contentScale = ContentScale.Crop
             )
-
-            // ── Text section below image ──
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 10.dp, vertical = 8.dp)
             ) {
-                // Note text — up to 2 lines
                 if (note.note.isNotBlank()) {
                     Text(
                         text       = note.note,
@@ -318,27 +329,21 @@ private fun NoteGridItem(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                 }
-
-                // Date — EXIF date or formatted createdAt
                 val displayDate = note.captureDate
-                    ?: SimpleDateFormat("MMM dd, yyyy", Locale.getDefault())
-                        .format(Date(note.createdAt))
-
+                    ?: SimpleDateFormat("MMM dd, yyyy", Locale.getDefault()).format(Date(note.createdAt))
                 Text(
-                    text  = displayDate,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    text     = displayDate,
+                    style    = MaterialTheme.typography.labelSmall,
+                    color    = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-
-                // GPS (if available)
                 if (note.latitude != null && note.longitude != null) {
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text  = "%.4f, %.4f".format(note.latitude, note.longitude),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.tertiary,
+                        text     = "%.4f, %.4f".format(note.latitude, note.longitude),
+                        style    = MaterialTheme.typography.labelSmall,
+                        color    = MaterialTheme.colorScheme.tertiary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )

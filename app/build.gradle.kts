@@ -6,8 +6,6 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
-// Force javapoet 1.13.0 — fixes "canonicalName() not found" caused by
-// a transitive dependency pulling in an older incompatible version
 configurations.all {
     resolutionStrategy {
         force("com.squareup:javapoet:1.13.0")
@@ -93,6 +91,11 @@ dependencies {
 
     // EXIF
     implementation(libs.androidx.exifinterface)
+
+    // Paging 3
+    implementation(libs.androidx.paging.runtime)
+    implementation(libs.androidx.paging.compose)
+    implementation(libs.androidx.room.paging)
 
     // Debug
     debugImplementation(libs.androidx.ui.tooling)

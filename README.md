@@ -1,63 +1,61 @@
 # Photo Notes
 
-An Android app to capture or pick images, attach notes to them, view EXIF metadata, and search through everything later. Built as part of a take-home assignment, but tried to keep the code as close to production-quality as I could.
+An Android app to capture or pick images, attach notes, view EXIF metadata, and search through everything later. Built as part of a take-home assignment.
 
 ---
 
 ## What it does
 
-- Pick an image from gallery or take one with camera
-- Automatically reads EXIF metadata (capture date, GPS coordinates if available)
-- Attach a text note to the image
-- All notes saved locally with Room — works fully offline
-- Search through notes with any characters including special ones (é, #, @, etc.)
-- Sort by newest, oldest, name A→Z or Z→A
-- Two-column grid layout so images are front and center
-- Swipe left on any card to delete it
-- Tap any note to edit the text or swap the image
+- Pick one or multiple images from gallery, or take one with camera
+- Reads EXIF metadata automatically (capture date, GPS if embedded)
+- Attach a text note to each image
+- Everything saved locally with Room, works offline
+- Search notes including special characters (é, #, @, etc.)
+- Sort by newest, oldest, A→Z, Z→A
+- Two-column grid layout
+- Swipe left to delete, tap to edit
+- Paginated list — loads 20 at a time, fetches more as you scroll
 
 ---
 
-## Tech stack
+## Stack
 
-| What | Why |
-|------|-----|
-| Kotlin + Coroutines | Modern async, no callback hell |
-| Jetpack Compose | Declarative UI, less boilerplate than XML |
-| StateFlow | Single source of truth for each screen |
-| Hilt | Dependency injection — keeps things testable |
-| Room | Local persistence with Flow support |
-| Navigation Compose | Single-activity, type-safe routes |
-| Coil | Efficient image loading and caching |
-| ExifInterface | Extract date/GPS from image files |
-| Material 3 | Dynamic theming, modern components |
+| Library | Usage |
+|---------|-------|
+| Kotlin + Coroutines | Async, no callbacks |
+| Jetpack Compose | UI |
+| StateFlow | Screen state management |
+| Hilt | Dependency injection |
+| Room + Paging 3 | Local DB with paginated queries |
+| Navigation Compose | Single-activity navigation |
+| Coil | Image loading |
+| ExifInterface | Date/GPS extraction |
+| Material 3 | Theming and components |
 
 ---
 
 ## Architecture
 
-Clean Architecture with three layers. Each layer only talks to the one below it — UI never touches the database directly.
+Three layers, each only talks to the one below it.
 
 ```
 presentation/
     ui/          → Compose screens
-    viewmodel/   → StateFlow, business logic glue
+    viewmodel/   → StateFlow + paging logic
 
 domain/
     model/       → PhotoNote, ExifData, SortOrder
-    repository/  → interface only, no implementation
+    repository/  → interface
     usecase/     → one class per operation
 
 data/
     local/       → Room Entity, DAO, Database
-    mapper/      → converts Entity ↔ Domain model
+    mapper/      → Entity ↔ Domain
     repository/  → implements domain interface
     utils/       → ExifExtractor, ImageCompressor
 
 di/              → Hilt modules
 ```
-
-The domain layer has zero Android dependencies. You could theoretically run use case logic on a server.
 
 ---
 
@@ -92,9 +90,11 @@ app/src/main/java/com/abhishek/photonotes/
 │   └── usecase/
 │       ├── GetAllNotesUseCase.kt
 │       ├── GetNoteByIdUseCase.kt
+│       ├── GetPagedNotesUseCase.kt
 │       ├── SaveNoteUseCase.kt
 │       ├── DeleteNoteUseCase.kt
-│       └── SearchNotesUseCase.kt
+│       ├── SearchNotesUseCase.kt
+│       └── SearchNotesPagedUseCase.kt
 └── presentation/
     ├── ui/
     │   ├── NoteListScreen.kt
@@ -111,70 +111,71 @@ app/src/main/java/com/abhishek/photonotes/
 
 1. Clone the repo
 2. Open in Android Studio Hedgehog or newer
-3. Let Gradle sync finish
-4. Run on a device or emulator with API 26+
+3. Wait for Gradle sync
+4. Run on device or emulator (API 26+)
 
-No API keys needed, no backend, fully self-contained.
+No API keys, no backend.
 
 ---
 
 ## Permissions
 
-- `CAMERA` — optional, app works with gallery only if denied
-- `READ_MEDIA_IMAGES` (API 33+) or `READ_EXTERNAL_STORAGE` (older) — for gallery access
+- `CAMERA` — optional, gallery still works without it
+- `READ_MEDIA_IMAGES` (API 33+) or `READ_EXTERNAL_STORAGE` — for gallery
 
-Both are requested at runtime when the user taps the relevant button.
-
----
-
-## A few decisions worth mentioning
-
-**Image compression before saving** — gallery images can easily be 4–8 MB. Before saving to local storage, the app scales them down to max 1080px width and compresses to 80% JPEG quality. Keeps the app from eating storage on older devices.
-
-**EXIF error handling** — not every image has metadata. Some gallery images are stripped of EXIF entirely. The app handles missing date and GPS gracefully instead of crashing.
-
-**Search with `flatMapLatest` + `debounce`** — search cancels in-flight DB queries when you type a new character. With 300ms debounce it hits the DB roughly once per word rather than once per keystroke.
-
-**`createdAt` preserved on edit** — when you update a note's text, the original creation timestamp is kept. This matters for the "oldest" sort to stay consistent.
-
-**In-memory sort vs SQL ORDER BY** — sorting is done in the ViewModel after the Room query returns. Slightly less efficient for very large datasets but keeps the DAO clean and makes it trivial to change sort logic without touching SQL.
+Both requested at runtime when needed.
 
 ---
 
-## Known limitations
+## Some decisions
 
-- No pagination — if someone has thousands of notes it'll load all of them at once
-- No markdown rendering in notes, just plain text
-- Edit mode doesn't show a "last modified" timestamp, only original creation time
-- No cloud sync
+**Pagination** — Room's `PagingSource` feeds Paging 3 directly. Each sort order has its own `ORDER BY` query so sort happens in SQL, not in memory. `SearchParams` combines query + sort into one signal so `flatMapLatest` fires a single new `PagingSource` whenever either changes.
+
+**Multi-select gallery** — `GetMultipleContents` replaces `GetContent`. Picking one image shows the preview as before. Picking multiple saves each as a separate note in sequence, then navigates back with a count snackbar.
+
+**Image compression** — images are scaled to max 1080px and saved as 80% JPEG before going into Room. Prevents the app from eating storage on older devices.
+
+**EXIF handling** — missing date or GPS is handled gracefully. A lot of gallery images have EXIF stripped, especially screenshots and downloads.
+
+**`createdAt` preserved on edit** — the original timestamp is stored in state when loading an existing note and passed back on save. Editing a note doesn't reset its position in the "oldest" sort.
+
+**Sort in SQL not memory** — the DAO has separate queries per sort order. In-memory sort on `PagingData` isn't straightforward and would break pagination semantics.
+
+---
+
+## Limitations
+
+- No markdown in notes, plain text only
+- No cloud backup
+- Multi-select saves with the same note text for all images — you'd edit them individually after
 
 ---
 
 ## Tests
 
-Basic unit tests cover model defaults, sort logic correctness, search edge cases, and the `createdAt` preservation bug. Run them with:
-
 ```bash
 ./gradlew test
 ```
 
+Covers model defaults, sort correctness, search edge cases including special characters, and timestamp preservation on edit.
+
 ---
 
-## Requirements met
+## Requirements
 
 | Requirement | Status |
 |-------------|--------|
-| Camera / gallery capture | done |
-| EXIF date + location | done |
+| Camera / gallery | done |
+| Multi-select gallery | done |
+| EXIF date + GPS | done |
 | Add / edit notes | done |
 | Room persistence | done |
-| Search with special characters | done |
-| Dynamic filtering | done |
-| List with thumbnail, note, date | done (grid layout) |
+| Pagination (Paging 3) | done |
+| Search with special chars | done |
+| Sort by date / name | done |
+| Grid layout | done |
 | Image compression | done |
-| Sorting by date / name | done |
 | MVVM + StateFlow | done |
 | Hilt DI | done |
 | Coroutines + Flow | done |
 | Error handling | done |
-| Null safety | done |

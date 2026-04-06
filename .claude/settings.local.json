@@ -6,7 +6,12 @@
       "Bash(echo \"=== $f ===\")",
       "Read(//c/Users/asus/AndroidStudioProjects/PhotoNotes/**)",
       "Bash(done)",
-      "Bash(xargs grep:*)"
+      "Bash(xargs grep:*)",
+      "Bash(sed -i 's/^# Navigation$//' /c/Users/asus/AndroidStudioProjects/PhotoNotes/gradle/libs.versions.toml)",
+      "Bash(sed -i 's/^# Hilt$//' /c/Users/asus/AndroidStudioProjects/PhotoNotes/gradle/libs.versions.toml)",
+      "Bash(sed -i 's/^# Room$//' /c/Users/asus/AndroidStudioProjects/PhotoNotes/gradle/libs.versions.toml)",
+      "Bash(sed -i 's/^# Coroutines$//' /c/Users/asus/AndroidStudioProjects/PhotoNotes/gradle/libs.versions.toml)",
+      "Bash(sed -i 's/^# Coil \\(image loading\\)$//' /c/Users/asus/AndroidStudioProjects/PhotoNotes/gradle/libs.versions.toml)"
     ]
   }
 }

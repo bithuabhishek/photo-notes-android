@@ -26,8 +26,8 @@ data class AddEditUiState(
     val isEditMode: Boolean = false,
     val isLoading: Boolean = false,
     val isSaved: Boolean = false,
+    val savedCount: Int = 0,
     val error: String? = null,
-    // BUG FIX: store original createdAt so it is preserved on update
     val originalCreatedAt: Long = 0L
 )
 
@@ -38,7 +38,6 @@ class AddEditViewModel @Inject constructor(
     private val exifExtractor: ExifExtractor,
     private val imageCompressor: ImageCompressor,
     savedStateHandle: SavedStateHandle
-    // BUG FIX: removed unused @ApplicationContext Context injection
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(AddEditUiState())
@@ -57,17 +56,12 @@ class AddEditViewModel @Inject constructor(
                 if (note != null) {
                     _uiState.update {
                         it.copy(
-                            noteId           = note.id,
-                            imagePath        = note.imagePath,
-                            note             = note.note,
-                            exifData         = ExifData(
-                                captureDate = note.captureDate,
-                                latitude    = note.latitude,
-                                longitude   = note.longitude
-                            ),
-                            isEditMode       = true,
-                            isLoading        = false,
-                            // BUG FIX: capture original timestamp so save() can preserve it
+                            noteId            = note.id,
+                            imagePath         = note.imagePath,
+                            note              = note.note,
+                            exifData          = ExifData(note.captureDate, note.latitude, note.longitude),
+                            isEditMode        = true,
+                            isLoading         = false,
                             originalCreatedAt = note.createdAt
                         )
                     }
@@ -91,6 +85,39 @@ class AddEditViewModel @Inject constructor(
         )
     }
 
+    fun onMultipleImagesSelected(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, error = null, savedCount = 0) }
+            var successCount = 0
+            var lastError: String? = null
+            uris.forEach { uri ->
+                runCatching {
+                    val path     = imageCompressor.compressAndSave(uri)
+                    val exifData = exifExtractor.extractFromUri(uri)
+                    saveNoteUseCase(
+                        PhotoNote(
+                            imagePath   = path,
+                            note        = _uiState.value.note,
+                            captureDate = exifData.captureDate,
+                            latitude    = exifData.latitude,
+                            longitude   = exifData.longitude
+                        )
+                    )
+                    successCount++
+                }.onFailure { e -> lastError = e.message }
+            }
+            _uiState.update {
+                it.copy(
+                    isLoading  = false,
+                    isSaved    = successCount > 0,
+                    savedCount = successCount,
+                    error      = if (successCount == 0) lastError else null
+                )
+            }
+        }
+    }
+
     fun onCameraImageCaptured(uri: Uri) {
         processImage(
             compress = { imageCompressor.compressAndSave(uri) },
@@ -98,10 +125,7 @@ class AddEditViewModel @Inject constructor(
         )
     }
 
-    private fun processImage(
-        compress: suspend () -> String,
-        exif: suspend () -> ExifData
-    ) {
+    private fun processImage(compress: suspend () -> String, exif: suspend () -> ExifData) {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, error = null) }
             runCatching {
@@ -131,7 +155,6 @@ class AddEditViewModel @Inject constructor(
                         captureDate = state.exifData?.captureDate,
                         latitude    = state.exifData?.latitude,
                         longitude   = state.exifData?.longitude,
-                        // BUG FIX: preserve original createdAt on edit, use current time for new
                         createdAt   = if (state.isEditMode) state.originalCreatedAt
                                       else System.currentTimeMillis()
                     )

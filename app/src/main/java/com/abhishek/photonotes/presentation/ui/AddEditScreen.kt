@@ -71,31 +71,28 @@ fun AddEditScreen(
     onNavigateUp: () -> Unit,
     viewModel: AddEditViewModel = hiltViewModel()
 ) {
-    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val context = LocalContext.current
+    val uiState           by viewModel.uiState.collectAsStateWithLifecycle()
+    val context           = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
-
-    // Temp URI for camera (created fresh each time user taps camera button)
-    var cameraUri by remember { mutableStateOf<Uri?>(null) }
-
-    // --- Activity Result Launchers ---
+    var cameraUri         by remember { mutableStateOf<Uri?>(null) }
 
     val cameraLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.TakePicture()
+        ActivityResultContracts.TakePicture()
     ) { success ->
-        if (success) {
-            cameraUri?.let { viewModel.onCameraImageCaptured(it) }
-        }
+        if (success) cameraUri?.let { viewModel.onCameraImageCaptured(it) }
     }
 
     val galleryLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
-    ) { uri ->
-        uri?.let { viewModel.onImageSelected(it) }
+        ActivityResultContracts.GetMultipleContents()
+    ) { uris ->
+        when {
+            uris.size == 1 -> viewModel.onImageSelected(uris.first())
+            uris.size > 1  -> viewModel.onMultipleImagesSelected(uris)
+        }
     }
 
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
+        ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
             val uri = createCameraUri(context)
@@ -105,12 +102,11 @@ fun AddEditScreen(
     }
 
     val galleryPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
+        ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) galleryLauncher.launch("image/*")
     }
 
-    // Show snackbar on error
     LaunchedEffect(uiState.error) {
         uiState.error?.let {
             snackbarHostState.showSnackbar(it)
@@ -118,20 +114,23 @@ fun AddEditScreen(
         }
     }
 
-    // Navigate back after save/update
     LaunchedEffect(uiState.isSaved) {
-        if (uiState.isSaved) onNavigateUp()
+        if (uiState.isSaved) {
+            if (uiState.savedCount > 1) {
+                snackbarHostState.showSnackbar("${uiState.savedCount} notes saved")
+            }
+            onNavigateUp()
+        }
     }
 
-    // Dynamic labels based on mode
-    val screenTitle  = if (uiState.isEditMode) "Edit Note"   else "Add Note"
-    val saveLabel    = if (uiState.isEditMode) "Update Note" else "Save Note"
+    val screenTitle = if (uiState.isEditMode) "Edit Note" else "Add Note"
+    val saveLabel   = if (uiState.isEditMode) "Update Note" else "Save Note"
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(screenTitle, fontWeight = FontWeight.Bold) },
-                navigationIcon = {
+                title           = { Text(screenTitle, fontWeight = FontWeight.Bold) },
+                navigationIcon  = {
                     IconButton(onClick = onNavigateUp) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
@@ -142,8 +141,7 @@ fun AddEditScreen(
                         enabled = uiState.imagePath != null && !uiState.isLoading
                     ) {
                         Icon(
-                            imageVector = if (uiState.isEditMode) Icons.Default.Edit
-                                          else Icons.Default.Check,
+                            imageVector        = if (uiState.isEditMode) Icons.Default.Edit else Icons.Default.Check,
                             contentDescription = saveLabel
                         )
                     }
@@ -156,12 +154,9 @@ fun AddEditScreen(
         snackbarHost = { SnackbarHost(snackbarHostState) }
     ) { padding ->
 
-        // Show full-screen loader while the existing note is being fetched
         if (uiState.isLoading && uiState.imagePath == null) {
             Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding),
+                modifier         = Modifier.fillMaxSize().padding(padding),
                 contentAlignment = Alignment.Center
             ) {
                 CircularProgressIndicator()
@@ -177,49 +172,42 @@ fun AddEditScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-
-            // ---- Image Preview ----
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(4f / 3f)
                     .clip(RoundedCornerShape(16.dp))
-                    .border(
-                        width = 1.dp,
-                        color = MaterialTheme.colorScheme.outline,
-                        shape = RoundedCornerShape(16.dp)
-                    )
+                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant),
                 contentAlignment = Alignment.Center
             ) {
                 if (uiState.imagePath != null) {
                     AsyncImage(
-                        model = File(uiState.imagePath!!),
+                        model              = File(uiState.imagePath!!),
                         contentDescription = "Note image",
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Crop
+                        modifier           = Modifier.fillMaxSize(),
+                        contentScale       = ContentScale.Crop
                     )
                 } else {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(
-                            imageVector = Icons.Default.Image,
+                            imageVector        = Icons.Default.Image,
                             contentDescription = null,
-                            modifier = Modifier.size(48.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            modifier           = Modifier.size(48.dp),
+                            tint               = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            "No image selected",
+                            text  = "No image selected",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
 
-                // Overlay spinner only when loading a new image (path already set)
                 if (uiState.isLoading) {
                     Box(
-                        modifier = Modifier
+                        modifier         = Modifier
                             .fillMaxSize()
                             .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.4f)),
                         contentAlignment = Alignment.Center
@@ -229,26 +217,23 @@ fun AddEditScreen(
                 }
             }
 
-            // ---- Change Image label (edit mode hint) ----
             if (uiState.isEditMode) {
                 Text(
-                    text = "Tap Camera or Gallery to replace the image",
+                    text  = "Tap Camera or Gallery to replace the image",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
 
-            // ---- Camera / Gallery Buttons ----
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier              = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 FilledTonalButton(
-                    onClick = {
+                    onClick  = {
                         val hasPerm = ContextCompat.checkSelfPermission(
                             context, Manifest.permission.CAMERA
                         ) == PackageManager.PERMISSION_GRANTED
-
                         if (hasPerm) {
                             val uri = createCameraUri(context)
                             cameraUri = uri
@@ -265,22 +250,18 @@ fun AddEditScreen(
                 }
 
                 FilledTonalButton(
-                    onClick = {
-                        val permission =
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
-                                Manifest.permission.READ_MEDIA_IMAGES
-                            else
-                                Manifest.permission.READ_EXTERNAL_STORAGE
+                    onClick  = {
+                        val permission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
+                            Manifest.permission.READ_MEDIA_IMAGES
+                        else
+                            Manifest.permission.READ_EXTERNAL_STORAGE
 
                         val hasPerm = ContextCompat.checkSelfPermission(
                             context, permission
                         ) == PackageManager.PERMISSION_GRANTED
 
-                        if (hasPerm) {
-                            galleryLauncher.launch("image/*")
-                        } else {
-                            galleryPermissionLauncher.launch(permission)
-                        }
+                        if (hasPerm) galleryLauncher.launch("image/*")
+                        else galleryPermissionLauncher.launch(permission)
                     },
                     modifier = Modifier.weight(1f)
                 ) {
@@ -290,7 +271,12 @@ fun AddEditScreen(
                 }
             }
 
-            // ---- EXIF Metadata Card ----
+            Text(
+                text  = "Tip: select multiple images from gallery to save as separate notes",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
             uiState.exifData?.let { exif ->
                 Column(
                     modifier = Modifier
@@ -301,46 +287,35 @@ fun AddEditScreen(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        "Photo Info",
-                        style = MaterialTheme.typography.labelLarge,
+                        text       = "Photo Info",
+                        style      = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                        color      = MaterialTheme.colorScheme.onSecondaryContainer
                     )
-
-                    // Date row
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
+                        verticalAlignment     = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(
-                            Icons.Default.DateRange,
-                            contentDescription = null,
+                        Icon(Icons.Default.DateRange, contentDescription = null,
                             modifier = Modifier.size(16.dp),
-                            tint = MaterialTheme.colorScheme.onSecondaryContainer
-                        )
+                            tint     = MaterialTheme.colorScheme.onSecondaryContainer)
                         Text(
-                            text = exif.captureDate ?: "No capture date in EXIF",
+                            text  = exif.captureDate ?: "No capture date in EXIF",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSecondaryContainer
                         )
                     }
-
-                    // Location row
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
+                        verticalAlignment     = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(
-                            Icons.Default.LocationOn,
-                            contentDescription = null,
+                        Icon(Icons.Default.LocationOn, contentDescription = null,
                             modifier = Modifier.size(16.dp),
-                            tint = MaterialTheme.colorScheme.onSecondaryContainer
-                        )
+                            tint     = MaterialTheme.colorScheme.onSecondaryContainer)
                         Text(
-                            text = if (exif.latitude != null && exif.longitude != null)
-                                "%.5f,  %.5f".format(exif.latitude, exif.longitude)
-                            else
-                                "No GPS data in EXIF",
+                            text  = if (exif.latitude != null && exif.longitude != null)
+                                        "%.5f,  %.5f".format(exif.latitude, exif.longitude)
+                                    else "No GPS data in EXIF",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSecondaryContainer
                         )
@@ -348,23 +323,19 @@ fun AddEditScreen(
                 }
             }
 
-            // ---- Note Text Field ----
             OutlinedTextField(
-                value = uiState.note,
+                value         = uiState.note,
                 onValueChange = viewModel::onNoteChange,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(160.dp),
-                label = { Text("Note") },
-                placeholder = { Text("Write your note here…") },
-                shape = RoundedCornerShape(12.dp)
+                modifier      = Modifier.fillMaxWidth().height(160.dp),
+                label         = { Text("Note") },
+                placeholder   = { Text("Write your note here…") },
+                shape         = RoundedCornerShape(12.dp)
             )
 
-            // ---- Save / Update Button ----
             Button(
-                onClick = viewModel::saveNote,
+                onClick  = viewModel::saveNote,
                 modifier = Modifier.fillMaxWidth(),
-                enabled = uiState.imagePath != null && !uiState.isLoading
+                enabled  = uiState.imagePath != null && !uiState.isLoading
             ) {
                 Text(saveLabel)
             }
@@ -372,16 +343,7 @@ fun AddEditScreen(
     }
 }
 
-// Creates a temp file in externalCacheDir and wraps it with FileProvider
 private fun createCameraUri(context: android.content.Context): Uri {
-    val imageFile = File.createTempFile(
-        "camera_photo_",
-        ".jpg",
-        context.externalCacheDir
-    )
-    return FileProvider.getUriForFile(
-        context,
-        "${context.packageName}.fileprovider",
-        imageFile
-    )
+    val imageFile = File.createTempFile("camera_photo_", ".jpg", context.externalCacheDir)
+    return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", imageFile)
 }
